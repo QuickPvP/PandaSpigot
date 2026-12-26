@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Sat, 26 Dec 2026 03:22:21 +0100
+Subject: [PATCH] Fix package sealing
+
+Write Sealed in the org/bukkit/ manifest section. A main-section entry seals every bundled dependency, preventing SlimeWorldManager from loading additional SnakeYAML classes.
+
+diff --git a/build.gradle.kts b/build.gradle.kts
+index 7b37d78d6b97d303f9925b70e0b11b6d7b31b5e5..924005cd55dd36a2ba61be40ead7d3844acf8140 100644
+--- a/build.gradle.kts
++++ b/build.gradle.kts
+@@ -136,7 +136,7 @@ tasks {
+                 "Git-Branch" to gitBranch,
+                 "Git-Commit" to gitHash,
+             )
+-            attributes("Name" to "org/bukkit/", "Sealed" to "true")
++            attributes(mapOf("Sealed" to "true"), "org/bukkit/")
+         }
+     }
+ 
