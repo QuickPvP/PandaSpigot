@@ -1,0 +1,138 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jan Benz <janbenz2907@gmail.com>
+Date: Sat, 26 Dec 2026 05:57:20 +0100
+Subject: [PATCH] SlimeWorldManager support
+
+Contains the two changes that SlimeWorldManager 2.2.1 otherwise makes with its class modifier agent. Without the plugin, worlds load as usual. The agent must not be used anymore.
+
+diff --git a/src/main/java/com/grinderwolf/swm/clsm/CLSMBridge.java b/src/main/java/com/grinderwolf/swm/clsm/CLSMBridge.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..424ea2d23d06870817fdeb73bbc4d9326f054c0f
+--- /dev/null
++++ b/src/main/java/com/grinderwolf/swm/clsm/CLSMBridge.java
+@@ -0,0 +1,13 @@
++package com.grinderwolf.swm.clsm;
++
++/** Implemented by the SlimeWorldManager plugin. Its name and methods must not change. */
++public interface CLSMBridge {
++    /** Overworld, nether and end, or null for the ones that the server should load itself. */
++    Object[] getDefaultWorlds();
++
++    boolean isCustomWorld(Object world);
++
++    default boolean skipWorldAdd(Object world) {
++        return false;
++    }
++}
+diff --git a/src/main/java/com/grinderwolf/swm/clsm/ClassModifier.java b/src/main/java/com/grinderwolf/swm/clsm/ClassModifier.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..52420ad3e2b49ca8baf5d256a249bf3149f7c089
+--- /dev/null
++++ b/src/main/java/com/grinderwolf/swm/clsm/ClassModifier.java
+@@ -0,0 +1,20 @@
++package com.grinderwolf.swm.clsm;
++
++/** Replaces the class modifier agent of SlimeWorldManager. Does nothing without the plugin, which calls setLoader. */
++public final class ClassModifier {
++    private static CLSMBridge customLoader;
++
++    private ClassModifier() {}
++
++    public static void setLoader(CLSMBridge loader) {
++        customLoader = loader;
++    }
++
++    public static Object[] getDefaultWorlds() {
++        return customLoader == null ? null : customLoader.getDefaultWorlds();
++    }
++
++    public static boolean skipWorldAdd(Object world) {
++        return customLoader != null && customLoader.skipWorldAdd(world);
++    }
++}
+diff --git a/src/main/java/net/minecraft/server/MinecraftServer.java b/src/main/java/net/minecraft/server/MinecraftServer.java
+index 892ff56046a74b1897e4b0a8de7dc63352f40980..9aec3b651368aee555445f48880c2c3ee7a3004e 100644
+--- a/src/main/java/net/minecraft/server/MinecraftServer.java
++++ b/src/main/java/net/minecraft/server/MinecraftServer.java
+@@ -209,7 +209,69 @@ public abstract class MinecraftServer extends IAsyncTaskHandlerReentrant<TickTas
+         this.S = s;
+     }
+ 
++    // PandaSpigot start - SlimeWorldManager support
++    private void loadSlimeWorlds(WorldServer[] slimeWorlds, String folder, String levelName, long seed, WorldType worldType, String generatorSettings) {
++        MinecraftServer.LOGGER.info("Overriding default worlds");
++        this.a(folder);
++        this.worldServer = new WorldServer[3];
++
++        for (int index = 0; index < 3; index++) {
++            if ((index == 1 && !this.getAllowNether()) || (index == 2 && !this.server.getAllowEnd())) {
++                continue;
++            }
++
++            WorldServer world = slimeWorlds[index];
++            int dimension = index == 1 ? -1 : (index == 2 ? 1 : 0);
++            org.bukkit.World.Environment environment = org.bukkit.World.Environment.getEnvironment(dimension);
++            String name = index == 0 ? folder : folder + "_" + environment.toString().toLowerCase();
++
++            if (world == null) {
++                String dataName = index == 0 ? levelName : name;
++                WorldSettings settings = new WorldSettings(seed, this.getGamemode(), this.getGenerateStructures(), this.isHardcore(), worldType);
++                settings.setGeneratorSettings(generatorSettings);
++                IDataManager dataManager = new ServerNBTManager(this.server.getWorldContainer(), dataName, true);
++                WorldData worldData = dataManager.getWorldData();
++                if (worldData == null) {
++                    worldData = new WorldData(settings, dataName);
++                }
++                worldData.checkName(dataName);
++                if (index == 0) {
++                    world = (WorldServer) new WorldServer(this, dataManager, worldData, dimension, this.methodProfiler, environment, this.server.getGenerator(name)).b();
++                    world.a(settings);
++                } else {
++                    world = (WorldServer) new SecondaryWorldServer(this, dataManager, dimension, this.worlds.get(0), this.methodProfiler, worldData, environment, this.server.getGenerator(name)).b();
++                }
++            } else if (index == 0) {
++                org.spigotmc.SpigotConfig.disableStatSaving = true;
++            }
++
++            if (index == 0) {
++                this.server.scoreboardManager = new org.bukkit.craftbukkit.scoreboard.CraftScoreboardManager(this, world.getScoreboard());
++            }
++            this.server.getPluginManager().callEvent(new org.bukkit.event.world.WorldInitEvent(world.getWorld()));
++            if (slimeWorlds[index] == null) {
++                world.addIWorldAccess(new WorldManager(this, world));
++            }
++            if (!this.T()) {
++                world.getWorldData().setGameType(this.getGamemode());
++            }
++            this.worlds.add(world);
++            this.getPlayerList().setPlayerFileData(this.worlds.toArray(new WorldServer[this.worlds.size()]));
++        }
++
++        this.a(this.getDifficulty());
++        this.k();
++    }
++    // PandaSpigot end
++
+     protected void a(String s, String s1, long i, WorldType worldtype, String s2) {
++        // PandaSpigot start - SlimeWorldManager support
++        WorldServer[] slimeWorlds = (WorldServer[]) com.grinderwolf.swm.clsm.ClassModifier.getDefaultWorlds();
++        if (slimeWorlds != null) {
++            this.loadSlimeWorlds(slimeWorlds, s, s1, i, worldtype, s2);
++            return;
++        }
++        // PandaSpigot end
+         this.a(s);
+         this.b("menu.loadingLevel");
+         this.worldServer = new WorldServer[3];
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftServer.java b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+index 2eac381a825ed0edabd12816432f6d2d655887ef..ae29fefff09fa897f61dd2db3d9c5bd18b59972a 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftServer.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+@@ -1091,6 +1091,7 @@ public final class CraftServer implements Server {
+     }
+ 
+     public void addWorld(World world) {
++        if (com.grinderwolf.swm.clsm.ClassModifier.skipWorldAdd(((CraftWorld) world).getHandle())) return; // PandaSpigot - SlimeWorldManager support
+         // Check if a World already exists with the UID.
+         if (getWorld(world.getUID()) != null) {
+             System.out.println("World " + world.getName() + " is a duplicate of another world and has been prevented from loading. Please delete the uid.dat file from " + world.getName() + "'s world directory if you want to be able to load the duplicate world.");
