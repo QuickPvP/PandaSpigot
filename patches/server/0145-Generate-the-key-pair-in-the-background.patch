@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jan Benz <janbenz2907@gmail.com>
+Date: Sat, 26 Dec 2026 05:33:19 +0100
+Subject: [PATCH] Generate the key pair in the background
+
+The server no longer waits for the RSA key pair at startup. Q() waits for it if it is needed before it is ready.
+
+diff --git a/src/main/java/net/minecraft/server/DedicatedServer.java b/src/main/java/net/minecraft/server/DedicatedServer.java
+index 0f4e8c767632430a4cda8905331e6cede4351566..1a7d57782b1ef9ac2d5194037e550e9e45283963 100644
+--- a/src/main/java/net/minecraft/server/DedicatedServer.java
++++ b/src/main/java/net/minecraft/server/DedicatedServer.java
+@@ -217,7 +217,7 @@ public class DedicatedServer extends MinecraftServer implements IMinecraftServer
+             // PaperSpigot end
+ 
+             DedicatedServer.LOGGER.info("Generating keypair");
+-            this.a(MinecraftEncryption.b());
++            this.generateKeyPair(); // PandaSpigot - Generate the key pair in the background
+             DedicatedServer.LOGGER.info("Starting Minecraft server on " + (this.getServerIp().length() == 0 ? "*" : this.getServerIp()) + ":" + this.R());
+ 
+         if (!org.spigotmc.SpigotConfig.lateBind) {
+diff --git a/src/main/java/net/minecraft/server/MinecraftServer.java b/src/main/java/net/minecraft/server/MinecraftServer.java
+index a132a29f82bc20da22ee04622fe1df513cabea70..892ff56046a74b1897e4b0a8de7dc63352f40980 100644
+--- a/src/main/java/net/minecraft/server/MinecraftServer.java
++++ b/src/main/java/net/minecraft/server/MinecraftServer.java
+@@ -1313,9 +1313,26 @@ public abstract class MinecraftServer extends IAsyncTaskHandlerReentrant<TickTas
+     }
+ 
+     public KeyPair Q() {
++        // PandaSpigot start - Generate the key pair in the background
++        java.util.concurrent.FutureTask<KeyPair> task = this.keyPairTask;
++        if (this.H == null && task != null) {
++            this.H = com.google.common.util.concurrent.Futures.getUnchecked(task);
++        }
++        // PandaSpigot end
+         return this.H;
+     }
+ 
++    // PandaSpigot start - Generate the key pair in the background
++    private volatile java.util.concurrent.FutureTask<KeyPair> keyPairTask;
++
++    protected void generateKeyPair() {
++        this.keyPairTask = new java.util.concurrent.FutureTask<>(MinecraftEncryption::b);
++        Thread thread = new Thread(this.keyPairTask, "Key pair generator");
++        thread.setDaemon(true);
++        thread.start();
++    }
++    // PandaSpigot end
++
+     public int R() {
+         return this.u;
+     }
