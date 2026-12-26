@@ -1,0 +1,130 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jan Benz <janbenz2907@gmail.com>
+Date: Sat, 26 Dec 2026 05:33:19 +0100
+Subject: [PATCH] Find neighbouring block states by index
+
+Every block state looked up its neighbours in a map keyed by property maps. Those keys collide a lot, which took about half a second at startup. The states are the cartesian product of all property values, so the index of a neighbour can be calculated.
+
+diff --git a/src/main/java/net/minecraft/server/BlockStateList.java b/src/main/java/net/minecraft/server/BlockStateList.java
+index 6a7398aa10fee9553ba245029cb72671f0f26226..de45e659e9c9e42c2bfc374653be6114c69f53b0 100644
+--- a/src/main/java/net/minecraft/server/BlockStateList.java
++++ b/src/main/java/net/minecraft/server/BlockStateList.java
+@@ -48,20 +48,26 @@ public class BlockStateList {
+             }
+         });
+         this.d = ImmutableList.copyOf(aiblockstate);
+-        LinkedHashMap linkedhashmap = Maps.newLinkedHashMap();
+         ArrayList<BlockData> arraylist = Lists.newArrayList();
+ 
+         for (List list : IteratorUtils.a(this.e())) {
+             Map map = MapGeneratorUtils.b(this.d, list);
+             BlockStateList.BlockData blockstatelist_blockdata = new BlockStateList.BlockData(block, ImmutableMap.copyOf(map));
+ 
+-            linkedhashmap.put(map, blockstatelist_blockdata);
+             arraylist.add(blockstatelist_blockdata);
+         }
+ 
+-        for (BlockStateList.BlockData blockstatelist_blockdata1 : arraylist) {
+-            blockstatelist_blockdata1.a(linkedhashmap);
++        // PandaSpigot start - Find neighbouring states by index
++        // The states are the cartesian product of all property values, with the last property changing fastest.
++        // Looking them up in a map keyed by property maps took half a second at startup, as those keys collide a lot.
++        List<List<Comparable>> values = Lists.newArrayList();
++        for (Iterable<Comparable> iterable : this.e()) {
++            values.add(Lists.newArrayList(iterable));
+         }
++        for (int i = 0; i < arraylist.size(); ++i) {
++            arraylist.get(i).a(i, this.d, values, arraylist);
++        }
++        // PandaSpigot end
+ 
+         this.e = ImmutableList.copyOf(arraylist);
+     }
+@@ -150,29 +156,29 @@ public class BlockStateList {
+             return this.b.hashCode();
+         }
+ 
+-        public void a(Map<Map<IBlockState, Comparable>, BlockStateList.BlockData> map) {
++        // PandaSpigot start - Find neighbouring states by index
++        private void a(int index, List<IBlockState> properties, List<List<Comparable>> values, List<BlockStateList.BlockData> states) {
+             if (this.c != null) {
+                 throw new IllegalStateException();
+             } else {
+                 HashBasedTable hashbasedtable = HashBasedTable.create();
+ 
+-                for (IBlockState<? extends Comparable> iblockstate : this.b.keySet()) {
+-                    for (Comparable comparable : iblockstate.c()) {
+-                        if (comparable != this.b.get(iblockstate)) {
+-                            hashbasedtable.put(iblockstate, comparable, map.get(this.b(iblockstate, comparable)));
++                int stride = 1;
++                for (int i = properties.size() - 1; i >= 0; --i) {
++                    List<Comparable> propertyValues = values.get(i);
++                    int own = index / stride % propertyValues.size();
++                    for (int j = 0; j < propertyValues.size(); ++j) {
++                        if (j != own) {
++                            hashbasedtable.put(properties.get(i), propertyValues.get(j), states.get(index + (j - own) * stride));
+                         }
+                     }
++                    stride *= propertyValues.size();
+                 }
+ 
+                 this.c = ImmutableTable.copyOf(hashbasedtable);
+             }
+         }
+ 
+-        private Map<IBlockState, Comparable> b(IBlockState iblockstate, Comparable comparable) {
+-            HashMap hashmap = Maps.newHashMap(this.b);
+-
+-            hashmap.put(iblockstate, comparable);
+-            return hashmap;
+-        }
++        // PandaSpigot end
+     }
+ }
+diff --git a/src/test/java/com/hpfxd/pandaspigot/BlockStateListTest.java b/src/test/java/com/hpfxd/pandaspigot/BlockStateListTest.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..6883021b800d9fdfed818171af5e3781f07a0c0f
+--- /dev/null
++++ b/src/test/java/com/hpfxd/pandaspigot/BlockStateListTest.java
+@@ -0,0 +1,41 @@
++package com.hpfxd.pandaspigot;
++
++import net.minecraft.server.Block;
++import net.minecraft.server.DispenserRegistry;
++import net.minecraft.server.IBlockData;
++import net.minecraft.server.IBlockState;
++import org.junit.Test;
++
++import java.util.HashMap;
++import java.util.Map;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertSame;
++import static org.junit.Assert.assertTrue;
++
++public class BlockStateListTest {
++
++    /** Changing a property must lead to the registered state that differs in exactly this property. */
++    @Test
++    @SuppressWarnings({"unchecked", "rawtypes"})
++    public void everyStateLeadsToItsNeighbours() {
++        DispenserRegistry.c();
++        int checked = 0;
++        for (Block block : Block.REGISTRY) {
++            Map<Map<IBlockState, Comparable>, IBlockData> states = new HashMap<>();
++            for (IBlockData state : block.P().a()) states.put(new HashMap<>(state.b()), state);
++            assertEquals(block.P().a().size(), states.size());
++            for (IBlockData state : block.P().a()) {
++                for (IBlockState property : state.b().keySet()) {
++                    for (Object value : property.c()) {
++                        Map<IBlockState, Comparable> expected = new HashMap<>(state.b());
++                        expected.put(property, (Comparable) value);
++                        assertSame(states.get(expected), state.set(property, (Comparable) value));
++                        checked++;
++                    }
++                }
++            }
++        }
++        assertTrue("checked " + checked, checked > 10000);
++    }
++}
