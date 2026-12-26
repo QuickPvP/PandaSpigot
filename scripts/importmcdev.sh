@@ -9,7 +9,6 @@ source "$basedir/scripts/functions.sh"
 gitcmd="git -c commit.gpgsign=false"
 
 workdir="$basedir/base"
-minecraftversion=$(cat "$workdir/Paper/BuildData/info.json" | grep minecraftVersion | cut -d '"' -f 4)
 decompiledir="$workdir/mc-dev/panda"
 
 find "$decompiledir/$nms" -type f -name "*.java" | while read file; do
@@ -22,7 +21,6 @@ find "$decompiledir/$nms" -type f -name "*.java" | while read file; do
 done
 
 cp -r "$decompiledir/assets" "$workdir/Paper/PaperSpigot-Server/src/main/resources"
-cp "$decompiledir/yggdrasil_session_pubkey.der" "$workdir/Paper/PaperSpigot-Server/src/main/resources"
 
 (
     cd "$workdir/Paper/PaperSpigot-Server/"
